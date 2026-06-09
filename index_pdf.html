@@ -837,10 +837,10 @@
                     <p>Process vendor activity data including vendor names, activities, and associated costs</p>
                     <div class="selection-checkmark">✓</div>
                 </div>
-                <div class="data-type-card" data-type="vendor" id="form6765Card">
+                <div class="data-type-card" data-type="form6765" id="form6765Card">
                     <div class="data-type-icon"></div>
                     <h3>Form 6765</h3>
-                    <p>Process vendor activity data including percentages, and compensation amounts</p>
+                    <p>Summarize employee activity amounts for Form 6765 claim reporting</p>
                     <div class="selection-checkmark">✓</div>
                 </div>
             </div>
@@ -856,12 +856,12 @@
                 <div class="instruction-card">
                     <div class="instruction-number">1</div>
                     <h3>Prepare Your File</h3>
-                    <p>Employee QRES data must be on a sheet named <strong>Staff_Wages</strong>; Vendor QRES data must be on a sheet named <strong>Vendor Verification</strong>. The tool will automatically locate the header row — no need to reformat the file.</p>
+                    <p>Employee QRES and Form 6765 data must be on a sheet named <strong>Staff_Wages</strong>; Vendor QRES data must be on a sheet named <strong>Vendor Verification</strong>. The tool will automatically locate the header row — no need to reformat the file.</p>
                 </div>
                 <div class="instruction-card">
                     <div class="instruction-number">2</div>
                     <h3>Select Data Type</h3>
-                    <p>Choose whether you're processing employee salary data or vendor cost data above.</p>
+                    <p>Choose whether you're processing Employee QRES, Vendor QRES, or Form 6765 data above.</p>
                 </div>
                 <div class="instruction-card">
                     <div class="instruction-number">3</div>
@@ -997,8 +997,10 @@
         const resultsSection = document.getElementById('resultsSection');
         const summaryGrid = document.getElementById('summaryGrid');
         const activityFilter = document.getElementById('activityFilter');
+        const filterGroup2 = document.getElementById('filterGroup2');
         const filter2Select = document.getElementById('filter2Select');
         const filter2Label = document.getElementById('filter2Label');
+        const filterGroup3 = document.getElementById('filterGroup3');
         const roleFilter = document.getElementById('roleFilter');
         const tableHead = document.getElementById('tableHead');
         const tableBody = document.getElementById('tableBody');
@@ -1010,29 +1012,55 @@
         // Data Type Selection
         salaryCard.addEventListener('click', () => selectDataType('salary'));
         vendorCard.addEventListener('click', () => selectDataType('vendor'));
+        form6765Card.addEventListener('click', () => selectDataType('form6765'));
 
         function selectDataType(type) {
             selectedDataType = type;
             
             salaryCard.classList.remove('selected');
             vendorCard.classList.remove('selected');
+            form6765Card.classList.remove('selected');
             
             if (type === 'salary') {
                 salaryCard.classList.add('selected');
                 filter2Label.textContent = 'Filter by Person';
-            } else {
+            } else if (type === 'vendor') {
                 vendorCard.classList.add('selected');
                 filter2Label.textContent = 'Filter by Vendor';
+            } else {
+                form6765Card.classList.add('selected');
             }
+
+            updateFilterControls();
             
             uploadWrapper.classList.add('active');
             uploadWrapper.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
+        function isEmployeeQresSourceType() {
+            return selectedDataType === 'salary' || selectedDataType === 'form6765';
+        }
+
+        function isForm6765Output() {
+            return selectedDataType === 'form6765';
+        }
+
+        function updateFilterControls() {
+            if (isForm6765Output()) {
+                filterGroup2.style.display = 'none';
+                filterGroup3.style.display = 'none';
+                filter2Select.value = '';
+                roleFilter.value = '';
+            } else {
+                filterGroup2.style.display = '';
+                filterGroup3.style.display = '';
+            }
+        }
+
         // Upload Section Events
         uploadSection.addEventListener('click', () => {
             if (!selectedDataType) {
-                alert('Please select a data type first (Employee Salaries or Vendor Costs)');
+                alert('Please select a data type first (Employee QRES, Vendor QRES, or Form 6765)');
                 return;
             }
             fileInput.click();
@@ -1056,7 +1084,7 @@
             e.preventDefault();
             uploadSection.classList.remove('dragover');
             if (!selectedDataType) {
-                alert('Please select a data type first (Employee Salaries or Vendor Costs)');
+                alert('Please select a data type first (Employee QRES, Vendor QRES, or Form 6765)');
                 return;
             }
             const file = e.dataTransfer.files[0];
@@ -1247,16 +1275,32 @@
             return isZeroOrEmpty(activityVal) && isZeroOrEmpty(amountVal);
         }
 
+        function parseAmount(val) {
+            if (val === null || val === undefined || String(val).trim() === '') return 0;
+            const str = String(val).trim();
+            const isNegative = /^\(.*\)$/.test(str);
+            const num = parseFloat(str.replace(/[,$%()]/g, ''));
+            if (isNaN(num)) return 0;
+            return isNegative ? -num : num;
+        }
+
         function formatCurrency(val) {
             if (val === null || val === undefined || String(val).trim() === '') return '';
-            const num = parseFloat(String(val).replace(/[,$%]/g, ''));
-            if (isNaN(num)) return val;
+            const num = parseAmount(val);
+            if (num === 0 && isNaN(parseFloat(String(val).replace(/[,$%()]/g, '')))) return val;
             return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         }
 
         function formatExportData(data) {
             const currencyCols = ['amount', 'annual_wage', 'yearly_expenses'];
             return data.map(row => {
+                if (isForm6765Output()) {
+                    return {
+                        'ACTIVITY NAME': row.activity_name,
+                        'AMOUNT': formatCurrency(row.amount)
+                    };
+                }
+
                 const formatted = {};
                 for (const key in row) {
                     formatted[key] = currencyCols.includes(key) ? formatCurrency(row[key]) : row[key];
@@ -1331,7 +1375,7 @@
         }
 
         function processWorkbook(workbook) {
-            const targetSheet = selectedDataType === 'salary' ? 'Staff_Wages' : 'Vendor Verification';
+            const targetSheet = isEmployeeQresSourceType() ? 'Staff_Wages' : 'Vendor Verification';
             const sheetName = workbook.SheetNames.find(n => n.trim() === targetSheet) ||
                 workbook.SheetNames.find(n => n.trim().toLowerCase() === targetSheet.toLowerCase());
 
@@ -1340,7 +1384,7 @@
             }
 
             const worksheet = workbook.Sheets[sheetName];
-            const headerMarker = selectedDataType === 'salary' ? 'FirstName' : 'Vendor Name';
+            const headerMarker = isEmployeeQresSourceType() ? 'FirstName' : 'Vendor Name';
             const rawData = sheetToArray(worksheet, headerMarker);
             return processData(rawData);
         }
@@ -1350,7 +1394,7 @@
                 throw new Error('Not enough rows found in the sheet.');
             }
 
-            const headerMarker = selectedDataType === 'salary' ? 'FirstName' : 'Vendor Name';
+            const headerMarker = isEmployeeQresSourceType() ? 'FirstName' : 'Vendor Name';
             const headerRowIndex = findHeaderRowByMarker(rawData, headerMarker);
 
             if (headerRowIndex === -1) {
@@ -1369,7 +1413,7 @@
             let baseCols;
             let activityStartCol;
 
-            if (selectedDataType === 'salary') {
+            if (isEmployeeQresSourceType()) {
                 baseCols = [
                     { key: 'first_name', header: 'FirstName' },
                     { key: 'last_name', header: 'LastName' },
@@ -1440,7 +1484,24 @@
                 }
             }
 
-            return unpivotedData;
+            return isForm6765Output() ? aggregateForm6765Data(unpivotedData) : unpivotedData;
+        }
+
+        function aggregateForm6765Data(data) {
+            const totalsByActivity = new Map();
+
+            data.forEach(row => {
+                const activityName = String(row.activity_name || '').trim();
+                if (!activityName) return;
+
+                const currentAmount = totalsByActivity.get(activityName) || 0;
+                totalsByActivity.set(activityName, currentAmount + parseAmount(row.amount));
+            });
+
+            return Array.from(totalsByActivity, ([activityName, amount]) => ({
+                activity_name: activityName,
+                amount: amount
+            }));
         }
 
         function displayResults(data) {
@@ -1451,18 +1512,24 @@
 
             // Calculate summary statistics
             const uniqueActivities = [...new Set(data.map(row => row.activity_name))];
-            const totalAmount = data.reduce((sum, row) => sum + (parseFloat(String(row.amount).replace(/[,$%]/g, '')) || 0), 0);
+            const totalAmount = data.reduce((sum, row) => sum + parseAmount(row.amount), 0);
             
             let uniqueIdentifier = [];
             if (selectedDataType === 'salary') {
                 uniqueIdentifier = [...new Set(data.map(row => 
                     `${row.first_name || ''} ${row.last_name || ''}`.trim()
                 ))].filter(x => x);
-            } else {
+            } else if (selectedDataType === 'vendor') {
                 uniqueIdentifier = [...new Set(data.map(row => row.vendor_name || ''))].filter(x => x);
             }
             
-            const uniqueRoles = [...new Set(data.map(row => row.role))].filter(x => x);
+            const uniqueRoles = isForm6765Output() ? [] : [...new Set(data.map(row => row.role))].filter(x => x);
+            const entitySummaryCard = isForm6765Output() ? '' : `
+                <div class="stat-card">
+                    <div class="stat-label">${selectedDataType === 'salary' ? 'People' : 'Vendors'}</div>
+                    <div class="stat-value">${uniqueIdentifier.length}</div>
+                </div>
+            `;
 
             // Display summary stats
             summaryGrid.innerHTML = `
@@ -1474,10 +1541,7 @@
                     <div class="stat-label">Activities</div>
                     <div class="stat-value">${uniqueActivities.length}</div>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-label">${selectedDataType === 'salary' ? 'People' : 'Vendors'}</div>
-                    <div class="stat-value">${uniqueIdentifier.length}</div>
-                </div>
+                ${entitySummaryCard}
                 <div class="stat-card">
                     <div class="stat-label">Total Amount</div>
                     <div class="stat-value">$${totalAmount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
@@ -1496,6 +1560,8 @@
         }
 
         function populateFilters(data, activities, identifiers, roles) {
+            updateFilterControls();
+
             // Activity filter
             activityFilter.innerHTML = '<option value="">All Activities</option>';
             activities.sort().forEach(activity => {
@@ -1504,6 +1570,12 @@
                 option.textContent = activity;
                 activityFilter.appendChild(option);
             });
+
+            if (isForm6765Output()) {
+                filter2Select.innerHTML = '<option value="">All</option>';
+                roleFilter.innerHTML = '<option value="">All Roles</option>';
+                return;
+            }
 
             // Person/Vendor filter
             filter2Select.innerHTML = '<option value="">All</option>';
@@ -1536,7 +1608,7 @@
                     match = false;
                 }
 
-                if (filter2Value) {
+                if (!isForm6765Output() && filter2Value) {
                     if (selectedDataType === 'salary') {
                         const fullName = `${row.first_name || ''} ${row.last_name || ''}`.trim();
                         if (fullName !== filter2Value) match = false;
@@ -1546,7 +1618,7 @@
                     }
                 }
 
-                if (roleValue && row.role !== roleValue) {
+                if (!isForm6765Output() && roleValue && row.role !== roleValue) {
                     match = false;
                 }
 
@@ -1614,14 +1686,14 @@
             });
 
             const uniqueActivities = [...new Set(data.map(row => row.activity_name))];
-            const totalAmount = data.reduce((sum, row) => sum + (parseFloat(String(row.amount).replace(/[,$%]/g, '')) || 0), 0);
+            const totalAmount = data.reduce((sum, row) => sum + parseAmount(row.amount), 0);
             let uniqueCount = 0;
 
             if (selectedDataType === 'salary') {
                 uniqueCount = [...new Set(data.map(row =>
                     `${row.first_name || ''} ${row.last_name || ''}`.trim()
                 ))].filter(x => x).length;
-            } else {
+            } else if (selectedDataType === 'vendor') {
                 uniqueCount = [...new Set(data.map(row => row.vendor_name || ''))].filter(x => x).length;
             }
 
@@ -1648,7 +1720,7 @@
                 return;
             }
 
-            const reportLabel = selectedDataType === 'salary' ? 'Employee QRES' : 'Vendor QRES';
+            const reportLabel = selectedDataType === 'salary' ? 'Employee QRES' : (isForm6765Output() ? 'Form 6765' : 'Vendor QRES');
             const entityLabel = selectedDataType === 'salary' ? 'People' : 'Vendors';
             const { jsPDF } = window.jspdf;
             const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
@@ -1666,8 +1738,12 @@
             doc.setFontSize(10);
             doc.text('Total Rows: ' + report.data.length.toLocaleString(), 40, 112);
             doc.text('Activities: ' + report.uniqueActivities.length, 220, 112);
-            doc.text(entityLabel + ': ' + report.uniqueCount, 400, 112);
-            doc.text('Total Amount: ' + formatCurrency(report.totalAmount), 560, 112);
+            if (isForm6765Output()) {
+                doc.text('Total Amount: ' + formatCurrency(report.totalAmount), 400, 112);
+            } else {
+                doc.text(entityLabel + ': ' + report.uniqueCount, 400, 112);
+                doc.text('Total Amount: ' + formatCurrency(report.totalAmount), 560, 112);
+            }
 
             const footRow = report.columns.map((col, index) => {
                 if (index === 0) return 'TOTAL';
