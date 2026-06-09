@@ -154,9 +154,9 @@
 
         .data-type-options {
             display: grid;
-            grid-template-columns: repeat(2, 1fr);
+            grid-template-columns: repeat(3, 1fr);
             gap: 20px;
-            max-width: 700px;
+            max-width: 1000px;
             margin: 0 auto;
         }
 
@@ -169,6 +169,8 @@
             transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
             position: relative;
             overflow: hidden;
+            height: 100%;
+            min-height: 220px;
         }
 
         .data-type-card::before {
@@ -1037,12 +1039,12 @@
             uploadWrapper.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
-        function isEmployeeQresSourceType() {
-            return selectedDataType === 'salary' || selectedDataType === 'form6765';
+        function isEmployeeQresSourceType(type = selectedDataType) {
+            return type === 'salary' || type === 'form6765';
         }
 
-        function isForm6765Output() {
-            return selectedDataType === 'form6765';
+        function isForm6765Output(type = selectedDataType) {
+            return type === 'form6765';
         }
 
         function updateFilterControls() {
@@ -1297,7 +1299,9 @@
                 if (isForm6765Output()) {
                     return {
                         'ACTIVITY NAME': row.activity_name,
-                        'AMOUNT': formatCurrency(row.amount)
+                        'AMOUNT': formatCurrency(row.amount),
+                        'ANNUAL WAGE': formatCurrency(row.annual_wage),
+                        'YEARLY EXPENSES': formatCurrency(row.yearly_expenses)
                     };
                 }
 
@@ -1374,8 +1378,7 @@
             return groups;
         }
 
-        function processWorkbook(workbook) {
-            const targetSheet = isEmployeeQresSourceType() ? 'Staff_Wages' : 'Vendor Verification';
+        function getWorksheetData(workbook, targetSheet, headerMarker) {
             const sheetName = workbook.SheetNames.find(n => n.trim() === targetSheet) ||
                 workbook.SheetNames.find(n => n.trim().toLowerCase() === targetSheet.toLowerCase());
 
@@ -1384,17 +1387,35 @@
             }
 
             const worksheet = workbook.Sheets[sheetName];
+            return sheetToArray(worksheet, headerMarker);
+        }
+
+        function processWorkbook(workbook) {
+            if (isForm6765Output()) {
+                return processForm6765Workbook(workbook);
+            }
+
+            const targetSheet = isEmployeeQresSourceType() ? 'Staff_Wages' : 'Vendor Verification';
             const headerMarker = isEmployeeQresSourceType() ? 'FirstName' : 'Vendor Name';
-            const rawData = sheetToArray(worksheet, headerMarker);
+            const rawData = getWorksheetData(workbook, targetSheet, headerMarker);
             return processData(rawData);
         }
 
-        function processData(rawData) {
+        function processForm6765Workbook(workbook) {
+            const employeeRawData = getWorksheetData(workbook, 'Staff_Wages', 'FirstName');
+            const vendorRawData = getWorksheetData(workbook, 'Vendor Verification', 'Vendor Name');
+            const employeeData = processData(employeeRawData, 'salary');
+            const vendorData = processData(vendorRawData, 'vendor');
+
+            return aggregateForm6765Data(employeeData, vendorData);
+        }
+
+        function processData(rawData, dataType = selectedDataType) {
             if (rawData.length < 1) {
                 throw new Error('Not enough rows found in the sheet.');
             }
 
-            const headerMarker = isEmployeeQresSourceType() ? 'FirstName' : 'Vendor Name';
+            const headerMarker = isEmployeeQresSourceType(dataType) ? 'FirstName' : 'Vendor Name';
             const headerRowIndex = findHeaderRowByMarker(rawData, headerMarker);
 
             if (headerRowIndex === -1) {
@@ -1413,7 +1434,7 @@
             let baseCols;
             let activityStartCol;
 
-            if (isEmployeeQresSourceType()) {
+            if (isEmployeeQresSourceType(dataType)) {
                 baseCols = [
                     { key: 'first_name', header: 'FirstName' },
                     { key: 'last_name', header: 'LastName' },
@@ -1484,24 +1505,39 @@
                 }
             }
 
-            return isForm6765Output() ? aggregateForm6765Data(unpivotedData) : unpivotedData;
+            return isForm6765Output(dataType) ? aggregateForm6765Data(unpivotedData, []) : unpivotedData;
         }
 
-        function aggregateForm6765Data(data) {
+        function aggregateForm6765Data(employeeData, vendorData) {
             const totalsByActivity = new Map();
 
-            data.forEach(row => {
+            employeeData.forEach(row => {
                 const activityName = String(row.activity_name || '').trim();
                 if (!activityName) return;
 
-                const currentAmount = totalsByActivity.get(activityName) || 0;
-                totalsByActivity.set(activityName, currentAmount + parseAmount(row.amount));
+                if (!totalsByActivity.has(activityName)) {
+                    totalsByActivity.set(activityName, {
+                        activity_name: activityName,
+                        amount: 0,
+                        annual_wage: 0,
+                        yearly_expenses: 0
+                    });
+                }
+
+                const totals = totalsByActivity.get(activityName);
+                totals.amount += parseAmount(row.amount);
+                totals.annual_wage += parseAmount(row.annual_wage);
             });
 
-            return Array.from(totalsByActivity, ([activityName, amount]) => ({
-                activity_name: activityName,
-                amount: amount
-            }));
+            vendorData.forEach(row => {
+                const activityName = String(row.activity_name || '').trim();
+                if (!activityName || !totalsByActivity.has(activityName)) return;
+
+                const totals = totalsByActivity.get(activityName);
+                totals.yearly_expenses += parseAmount(row.yearly_expenses);
+            });
+
+            return Array.from(totalsByActivity.values());
         }
 
         function displayResults(data) {
@@ -1747,6 +1783,10 @@
             const footRow = report.columns.map((col, index) => {
                 if (index === 0) return 'TOTAL';
                 if (col === 'amount') return formatCurrency(report.totalAmount);
+                if (isForm6765Output() && (col === 'annual_wage' || col === 'yearly_expenses')) {
+                    const columnTotal = report.data.reduce((sum, row) => sum + parseAmount(row[col]), 0);
+                    return formatCurrency(columnTotal);
+                }
                 return '';
             });
 
